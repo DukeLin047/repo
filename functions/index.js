@@ -445,7 +445,42 @@ function dropRedundantMerged(items) {
   });
 }
 
+// ── RAU/RAM 成對列表：RAU-HAxxDC 與 RAM-HAxxDC 兩邊都有庫存才成組，數量用 SAP 拆開的數字 ──
+function isRauRamFamily(kw) {
+  return kw === "RAU" || kw === "RAM" || kw === "RAU/RAM";
+}
+function rauRamParts(model) {
+  const m = normalizeModel(model).match(/^(RAU|RAM)-(HA\w+)$/);
+  return m ? { side: m[1], suffix: m[2] } : null;
+}
+// qtyByModel：{ "RAU-HA28DC": 7, "RAM-HA28DC": 3, ... }（已加總各儲位）
+function buildRauRamPairs(qtyByModel) {
+  const bySuffix = {};
+  Object.keys(qtyByModel).forEach(function (k) {
+    const p = rauRamParts(k);
+    if (!p) return;
+    bySuffix[p.suffix] = bySuffix[p.suffix] || {};
+    bySuffix[p.suffix][p.side] = (bySuffix[p.suffix][p.side] || 0) + (Number(qtyByModel[k]) || 0);
+  });
+  const out = [];
+  Object.keys(bySuffix).sort().forEach(function (suf) {
+    const rau = bySuffix[suf].RAU || 0;
+    const ram = bySuffix[suf].RAM || 0;
+    if (rau <= 0 || ram <= 0) return;   // 任一邊沒貨 → 不成組
+    out.push({ model: "RAU/RAM-" + suf, stock: "RAU " + rau + "台｜RAM " + ram + "台" });
+  });
+  return out;
+}
+
 async function listModels(keywordRaw, location) {
+  const kw = normalizeModel(keywordRaw);
+  if (isRauRamFamily(kw)) {
+    // 用總貨源或單一儲位的加總庫存來組對
+    const stockList = await getAltStockMap(location);
+    const qty = {};
+    stockList.forEach(function (it) { qty[normalizeModel(it.model)] = it.stock; });
+    return buildRauRamPairs(qty);
+  }
   if (location === TC_ALL_CODE) return listModelsMulti(keywordRaw);
   const keyword = normalizeModel(keywordRaw);
   const items = await getItems(location);
