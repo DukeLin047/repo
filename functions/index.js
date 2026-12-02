@@ -414,6 +414,13 @@ async function listModelsMulti(keywordRaw) {
       map[it.model][loc] = Number(it.stock) || 0;
     });
   });
+  Object.keys(map).forEach(function (k) {
+    if (k.indexOf("/") === -1) return;
+    const total = TC_ALL_LOCATIONS.reduce(function (s, loc) { return s + (map[k][loc] || 0); }, 0);
+    if (total > 0) return;
+    const hasSplit = expandSlashModel(k).some(function (p) { return map[normalizeModel(p)] || map[p]; });
+    if (hasSplit) delete map[k];
+  });
   return Object.keys(map)
     .sort()
     .map(function (model) {
@@ -426,6 +433,18 @@ async function listModelsMulti(keywordRaw) {
     });
 }
 
+// 合併寫法（RAU/RAM-HA80DC）如果是 0，而且拆開的型號（RAU-HA80DC、RAM-HA80DC）已存在，
+// 就是多餘的佔位資料，列表時不顯示，避免看起來像沒貨
+function dropRedundantMerged(items) {
+  const present = {};
+  items.forEach(function (it) { present[normalizeModel(it.model)] = true; });
+  return items.filter(function (it) {
+    const m = normalizeModel(it.model);
+    if (m.indexOf("/") === -1 || (Number(it.stock) || 0) > 0) return true;
+    return !expandSlashModel(m).some(function (p) { return present[normalizeModel(p)]; });
+  });
+}
+
 async function listModels(keywordRaw, location) {
   if (location === TC_ALL_CODE) return listModelsMulti(keywordRaw);
   const keyword = normalizeModel(keywordRaw);
@@ -433,7 +452,9 @@ async function listModels(keywordRaw, location) {
   const matches = items.filter(function (it) {
     return normalizeModel(it.model).indexOf(keyword) !== -1;
   });
-  return matches;
+  // 去重要看整份清單（不只是符合關鍵字的），拆開的型號可能不在關鍵字範圍內
+  const present = dropRedundantMerged(items).map(function (it) { return it.model; });
+  return matches.filter(function (it) { return present.indexOf(it.model) !== -1; });
 }
 
 // 舊款（已不在最新價格表的型號）：價格表上傳時，會把被拿掉的型號「只保留功能規格」
