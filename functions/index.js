@@ -1992,8 +1992,9 @@ async function handleEvent(event) {
         if (a) multiAlt = "\n\n🔁 相近推薦（同分類、目前有庫存）：\n" + a;
       }
 
+      // 順序：庫存 → ※提醒 → 相近推薦
       await replyMessage(event.replyToken, [
-        textMsg(multiPrefix + blocks.join("\n\n") + multiAlt + multiWarning),
+        textMsg(multiPrefix + blocks.join("\n\n") + multiWarning + multiAlt),
       ]);
 
       // 低庫存通知（目前開關關閉）：以各儲位合計數量判斷
@@ -2038,9 +2039,10 @@ async function handleEvent(event) {
           return "";
         });
         const altText = alt ? "\n\n🔁 相近推薦（同分類、目前有庫存）：\n" + alt : "";
+        // 順序：庫存 → ※提醒 → 相近推薦
         await replyMessage(event.replyToken, [
           textMsg(
-            namePrefix + result.model + " 目前沒貨\n庫存量:0" + altText + warning
+            namePrefix + result.model + " 目前沒貨\n庫存量:0" + warning + altText
           ),
         ]);
       }
