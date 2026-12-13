@@ -1677,7 +1677,7 @@ async function handleEvent(event) {
 
   if (event.type !== "message" || event.message.type !== "text") return;
 
-  const text = event.message.text.trim();
+  let text = event.message.text.trim();
 
   // 除錯用指令：不受白名單限制，方便取得 ID 來建立白名單
   if (text === "groupid") {
@@ -1802,6 +1802,18 @@ async function handleEvent(event) {
 
     await replyMessage(event.replyToken, messages);
     return;
+  }
+
+  // 自然語言查詢：不需固定格式，例如「ES-B10F 還有貨嗎」「ES-B10F多少錢」
+  // 只在訊息含型號樣式與查詢關鍵字時轉換成既有指令，查詢邏輯不變。
+  if (!/^(查|問|列表|功能列表|groupid|myid)/.test(text)) {
+    const modelMatch = text.match(/[A-Za-z]{1,4}[- ]?[A-Za-z0-9]{2,}[-A-Za-z0-9]*/);
+    if (modelMatch) {
+      const model = modelMatch[0].replace(/\s+/g, "");
+      if (/(多少錢|價錢|價格|批價|特促)/.test(text)) text = "查" + model + "價錢";
+      else if (/(功能|規格|尺寸|容量|耗電)/.test(text)) text = "查" + model + "功能";
+      else if (/(庫存|有貨|沒貨|還有|幾台|數量)/.test(text)) text = "查" + model;
+    }
   }
 
   // AI 開放式問答：問[問題]，例如「問ES-B10F適合幾人家庭」「問小家庭適合哪台冰箱」
