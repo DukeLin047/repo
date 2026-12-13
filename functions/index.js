@@ -26,6 +26,15 @@ const GEMINI_API =
   GEMINI_MODEL +
   ":generateContent";
 
+
+// fetch with timeout，避免外部 API 卡住拖垮 webhook
+async function fetchWithTimeout(url, options, ms) {
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), ms || 15000);
+  try { return await fetch(url, Object.assign({}, options, { signal: ctrl.signal })); }
+  finally { clearTimeout(t); }
+}
+
 function verifySignature(rawBody, signature) {
   if (!LINE_CHANNEL_SECRET) return false;
   const hash = crypto
@@ -36,7 +45,7 @@ function verifySignature(rawBody, signature) {
 }
 
 async function replyMessage(replyToken, messages) {
-  const res = await fetch(LINE_API, {
+  const res = await fetchWithTimeout(LINE_API, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -52,7 +61,7 @@ async function replyMessage(replyToken, messages) {
 
 async function pushMessage(to, messages) {
   try {
-    const res = await fetch(LINE_PUSH_API, {
+    const res = await fetchWithTimeout(LINE_PUSH_API, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -802,7 +811,7 @@ async function askGemini(question, context) {
       "\n請照實告知資料不足，並建議聯繫業務取得正確資訊，不要自己編數字。";
 
   try {
-    const res = await fetch(GEMINI_API + "?key=" + GEMINI_API_KEY, {
+    const res = await fetchWithTimeout(GEMINI_API + "?key=" + GEMINI_API_KEY, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -1174,7 +1183,7 @@ function commonPrefixLen(a, b) {
 // 呼叫 Gemini 取得純文字回答（不含思考過程）；失敗回傳空字串
 async function askGeminiText(systemPrompt, userContent) {
   try {
-    const res = await fetch(GEMINI_API + "?key=" + GEMINI_API_KEY, {
+    const res = await fetchWithTimeout(GEMINI_API + "?key=" + GEMINI_API_KEY, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
