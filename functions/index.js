@@ -323,6 +323,22 @@ async function queryStockSingle(model, items) {
     return { model: model, found: true, stock: combinedMatch.stock };
   }
 
+
+  function editDist1(a, b) {
+    if (Math.abs(a.length - b.length) > 1) return false;
+    let i = 0, j = 0, diff = 0;
+    while (i < a.length && j < b.length) {
+      if (a[i] === b[j]) { i++; j++; }
+      else { diff++; if (diff > 1) return false; if (a.length > b.length) i++; else if (b.length > a.length) j++; else { i++; j++; } }
+    }
+    return diff + (a.length - i) + (b.length - j) <= 1;
+  }
+  const fuzzy = items.find(function (it) {
+    const n = normalizeModel(it.model).replace(/-/g, "");
+    return editDist1(n, target.replace(/-/g, ""));
+  });
+  if (fuzzy) return { model: fuzzy.model, found: true, stock: fuzzy.stock, fuzzyFrom: model };
+
   return { model: model, found: false, stock: 0 };
 }
 
@@ -1675,9 +1691,31 @@ async function handleEvent(event) {
     return;
   }
 
-  if (event.type !== "message" || event.message.type !== "text") return;
+  if (event.type !== "message") return;
 
-  let text = event.message.text.trim();
+  let text = "";
+  if (event.message.type === "text") {
+    text = event.message.text.trim();
+  } else if (event.message.type === "audio") {
+    try {
+      const audioRes = await fetchWithTimeout(
+        "https://api-data.line.me/v2/bot/message/" + event.message.id + "/content",
+        { headers: { Authorization: "Bearer " + LINE_CHANNEL_ACCESS_TOKEN } }, 20000);
+      if (!audioRes.ok) return;
+      const buf = Buffer.from(await audioRes.arrayBuffer());
+      const gRes = await fetchWithTimeout(GEMINI_API + "?key=" + GEMINI_API_KEY, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ contents: [{ parts: [
+          { text: "把這段語音逐字轉成文字，只輸出文字。型號如 ES-C14F 請保留英文數字與連字號。" },
+          { inlineData: { mimeType: "audio/m4a", data: buf.toString("base64") } },
+        ] }] }),
+      }, 30000);
+      if (!gRes.ok) return;
+      const gData = await gRes.json();
+      text = (gData?.candidates?.[0]?.content?.parts?.[0]?.text || "").trim();
+      if (!text) return;
+    } catch (e) { console.error("voice query error:", e); return; }
+  } else return;
 
   // 除錯用指令：不受白名單限制，方便取得 ID 來建立白名單
   if (text === "groupid") {
