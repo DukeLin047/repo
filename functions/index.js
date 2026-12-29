@@ -173,6 +173,7 @@ async function getGroupPermissions(groupId) {
       price: p.price !== false,
       list: p.list !== false,
       ai: p.ai !== false,
+      transfer: p.transfer === true,
       location: d.location || "",
     };
   } catch (e) {
@@ -236,6 +237,14 @@ async function leaveIfGraceExpired(groupId) {
     return false;
   }
 }
+
+const transfer = require("./transfer")({
+  sampoDb: sampoDb, admin: admin, fetchWithTimeout: fetchWithTimeout,
+  replyMessage: replyMessage,
+  textMsg: function (t) { return { type: "text", text: t }; },
+  LINE_CHANNEL_ACCESS_TOKEN: LINE_CHANNEL_ACCESS_TOKEN,
+  GEMINI_API: GEMINI_API, GEMINI_API_KEY: GEMINI_API_KEY,
+});
 
 function textMsg(text) {
   return { type: "text", text: text };
@@ -1715,6 +1724,8 @@ async function handleEvent(event) {
       text = (gData?.candidates?.[0]?.content?.parts?.[0]?.text || "").trim();
       if (!text) return;
     } catch (e) { console.error("voice query error:", e); return; }
+  } else if (event.message.type === "image") {
+    text = ""; // 圖片走轉檔配對，權限檢查在下方
   } else return;
 
   // 除錯用指令：不受白名單限制，方便取得 ID 來建立白名單
@@ -1753,6 +1764,16 @@ async function handleEvent(event) {
   }
   // 已在白名單，清掉待設定記錄
   await clearGroupPending(groupId);
+
+  // 轉檔功能：群組需在後台開啟 transfer 權限
+  if (event.message.type === "image") {
+    if (perms.transfer) await transfer.handleImage(event, groupId, userId);
+    return;
+  }
+  if (text.indexOf("申請") === 0 || /^911\d{7}$/.test(text)) {
+    if (perms.transfer) await transfer.handleText(event, groupId, userId, text);
+    return;
+  }
 
   if (text.indexOf("功能列表") === 0) {
     if (!perms.list) return;
