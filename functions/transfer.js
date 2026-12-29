@@ -22,7 +22,7 @@ const OLD_CMD_RE = /^申請(甲轉乙|甲轉甲)-(.+?)轉(.+?)-(當月|跨月)-(
 const RETURN_REASONS = {
   "當區拒收": 303, "新品退(限當地)": 305, "新品退": 305, "商品不良": 307,
   "跨區指送拒收": 308, "逾時拒收": 310, "分期(退貨)": 313, "分期": 313,
-  "獎勵(退貨)": 314, "獎勵": 314, "當天辦退": 315,
+  "獎勵(退貨)": 314, "獎勵": 314, "當天辦退": 315, "新品不良": 307,
 };
 
 function field(text, labels) {
@@ -161,14 +161,23 @@ module.exports = function createTransfer(deps) {
       "這是聲寶經銷商文件圖片（轉帳同意書或退貨單據）。請辨識表格中的機型與數量，以及文件上若有 911 開頭的 10 碼單號。" +
       "只輸出 JSON，不要 markdown：{\"items\":[{\"model\":\"機型\",\"qty\":數量}],\"doc911\":\"911開頭單號或空字串\"}。" +
       "機型保留英文、數字、連字號與括號；數量是整數。辨識不到不要猜，items 給空陣列。";
-    const res = await fetchWithTimeout(GEMINI_API + "?key=" + GEMINI_API_KEY, {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ contents: [{ parts: [
-        { text: prompt },
-        { inlineData: { mimeType: mime || "image/jpeg", data: buf.toString("base64") } },
-      ] }] }),
-    }, 60000);
-    if (!res.ok) throw new Error("Gemini " + res.status);
+    const payload = JSON.stringify({ contents: [{ parts: [
+      { text: prompt },
+      { inlineData: { mimeType: mime || "image/jpeg", data: buf.toString("base64") } },
+    ] }] });
+    const fallbackApi = GEMINI_API.replace(/models\/[^:]+:/, "models/gemini-flash-latest:");
+    let res = null, lastErr = null;
+    for (const api of [GEMINI_API, fallbackApi]) {
+      try {
+        res = await fetchWithTimeout(api + "?key=" + GEMINI_API_KEY, {
+          method: "POST", headers: { "Content-Type": "application/json" }, body: payload,
+        }, 60000);
+        if (res.ok) break;
+        lastErr = new Error("Gemini " + res.status);
+        if (res.status < 500 && res.status !== 429) break;
+      } catch (e) { lastErr = e; res = null; }
+    }
+    if (!res || !res.ok) throw lastErr || new Error("Gemini failed");
     const data = await res.json();
     const raw = (data?.candidates?.[0]?.content?.parts?.[0]?.text || "").trim();
     const clean = raw.replace(/^```json\s*/i, "").replace(/```\s*$/, "").trim();

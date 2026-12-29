@@ -1642,7 +1642,7 @@ exports.sendAnnouncement = onRequest({ region: "asia-east1" }, async (req, res) 
   res.status(200).json({ ok: true, total: groupIds.length, success: successCount });
 });
 
-exports.lineWebhook = onRequest({ region: "asia-east1" }, async (req, res) => {
+exports.lineWebhook = onRequest({ region: "asia-east1", memory: "512MiB", timeoutSeconds: 180 }, async (req, res) => {
   const signature = req.headers["x-line-signature"];
   const rawBody = req.rawBody;
 
