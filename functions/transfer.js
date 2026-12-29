@@ -94,6 +94,7 @@ module.exports = function createTransfer(deps) {
   const admin = deps.admin;
   const fetchWithTimeout = deps.fetchWithTimeout;
   const replyMessage = deps.replyMessage;
+  const pushMessage = deps.pushMessage;
   const textMsg = deps.textMsg;
   const LINE_CHANNEL_ACCESS_TOKEN = deps.LINE_CHANNEL_ACCESS_TOKEN;
   const GEMINI_API = deps.GEMINI_API;
@@ -142,6 +143,7 @@ module.exports = function createTransfer(deps) {
     await ref.set({ imageId: event.message.id, imageAt: now,
       imageMime: isPdf ? "application/pdf" : "image/jpeg" }, { merge: true });
     if (sess.cmd && now - (sess.cmdAt || 0) < SESSION_TTL_MS) {
+      await reply(event, "收到，轉檔處理中…");
       await process(event, groupId, userId, sess.cmd, event.message.id, null, null, isPdf ? "application/pdf" : "image/jpeg");
     }
   }
@@ -261,7 +263,7 @@ module.exports = function createTransfer(deps) {
         : (cmd.period === "當月" ? "transfer_current" : "transfer_cross");
       const templateBuf = await loadTemplate(templateKey);
       if (!templateBuf) {
-        await reply(event, "後台尚未上傳對應範本，請管理員先到 Sampo 後台「轉檔範本」上傳。");
+        await pushMessage(groupId, [textMsg( "後台尚未上傳對應範本，請管理員先到 Sampo 後台「轉檔範本」上傳。")]);
         return;
       }
 
@@ -274,24 +276,24 @@ module.exports = function createTransfer(deps) {
         if (!doc911) doc911 = rec.doc911;
       }
       if (!items || items.length === 0) {
-        await reply(event, "圖片辨識不到機型/數量，請確認圖片清晰後重新傳指令+圖片。");
+        await pushMessage(groupId, [textMsg( "圖片辨識不到機型/數量，請確認圖片清晰後重新傳指令+圖片。")]);
         return;
       }
       const totalQty = items.reduce((s, it) => s + it.qty, 0);
       if (totalQty > 100) {
-        await reply(event, "辨識數量合計 " + totalQty + " 台，超過上限，請確認圖片後重傳。");
+        await pushMessage(groupId, [textMsg( "辨識數量合計 " + totalQty + " 台，超過上限，請確認圖片後重傳。")]);
         return;
       }
       const need911 = cmd.period === "當月";
       if (need911 && !/^911\d{7}$/.test(doc911)) {
         await ref.set({ awaiting911: true, items: items }, { merge: true });
-        await reply(event, "當月需要 911 開頭單號。請直接打 911 開頭 10 碼單號傳給我（5 分鐘內）。");
+        await pushMessage(groupId, [textMsg( "當月需要 911 開頭單號。請直接打 911 開頭 10 碼單號傳給我（5 分鐘內）。")]);
         return;
       }
       if (cmd.kind === "消退" && !RETURN_REASONS[cmd.reason]) {
-        await reply(event, "退貨原因「" + (cmd.reason || "未填") + "」不在清單內，請用：" +
+        await pushMessage(groupId, [textMsg( "退貨原因「" + (cmd.reason || "未填") + "」不在清單內，請用：" +
           Object.keys(RETURN_REASONS).filter((k) => k.includes("(") || k.length > 2).join("、") +
-          "，修正後重傳指令。");
+          "，修正後重傳指令。")]);
         return;
       }
 
@@ -327,7 +329,7 @@ module.exports = function createTransfer(deps) {
       const to = cmd.kind === "消退" ? from : resolveDealer(cmd.toName);
       if (!from || !to) {
         const missing = [!from && cmd.fromName, !to && cmd.toName].filter(Boolean).join("、");
-        await reply(event, "查不到經銷商代號：" + missing + "。請管理員先到 Sampo 後台「經銷商名稱代號對照表」新增，再重傳指令。");
+        await pushMessage(groupId, [textMsg( "查不到經銷商代號：" + missing + "。請管理員先到 Sampo 後台「經銷商名稱代號對照表」新增，再重傳指令。")]);
         return;
       }
 
@@ -388,12 +390,12 @@ module.exports = function createTransfer(deps) {
       const dealerLine = cmd.kind === "消退"
         ? cmd.fromName + "(" + from.code + ") 消退"
         : cmd.fromName + "(" + from.code + ") → " + cmd.toName + "(" + to.code + ")";
-      await reply(event,
+      await pushMessage(groupId, [textMsg(
         "✅ 轉檔完成\n" + dealerLine + "\n" + summary + "，共 " + totalQty + " 台（一台一列）\n" +
-        lines.join("\n"));
+        lines.join("\n"))]);
     } catch (e) {
       console.error("transfer process error:", e);
-      await reply(event, "轉檔失敗，請確認指令與圖片後重傳；若持續失敗請聯絡管理員。");
+      await pushMessage(groupId, [textMsg( "轉檔失敗（" + String(e && e.message || e).substring(0, 120) + "），請確認指令與圖片後重傳。")]);
     }
   }
 

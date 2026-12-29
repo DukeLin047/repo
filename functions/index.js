@@ -240,7 +240,7 @@ async function leaveIfGraceExpired(groupId) {
 
 const transfer = require("./transfer")({
   sampoDb: sampoDb, admin: admin, fetchWithTimeout: fetchWithTimeout,
-  replyMessage: replyMessage,
+  replyMessage: replyMessage, pushMessage: pushMessage,
   textMsg: function (t) { return { type: "text", text: t }; },
   LINE_CHANNEL_ACCESS_TOKEN: LINE_CHANNEL_ACCESS_TOKEN,
   GEMINI_API: GEMINI_API, GEMINI_API_KEY: GEMINI_API_KEY,
