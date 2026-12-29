@@ -1724,8 +1724,8 @@ async function handleEvent(event) {
       text = (gData?.candidates?.[0]?.content?.parts?.[0]?.text || "").trim();
       if (!text) return;
     } catch (e) { console.error("voice query error:", e); return; }
-  } else if (event.message.type === "image") {
-    text = ""; // 圖片走轉檔配對，權限檢查在下方
+  } else if (event.message.type === "image" || event.message.type === "file") {
+    text = ""; // 圖片/PDF 走轉檔配對，權限檢查在下方
   } else return;
 
   // 除錯用指令：不受白名單限制，方便取得 ID 來建立白名單
