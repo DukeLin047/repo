@@ -1766,7 +1766,7 @@ async function handleEvent(event) {
   await clearGroupPending(groupId);
 
   // 轉檔功能：群組需在後台開啟 transfer 權限
-  if (event.message.type === "image") {
+  if (event.message.type === "image" || event.message.type === "file") {
     if (perms.transfer) await transfer.handleImage(event, groupId, userId);
     return;
   }

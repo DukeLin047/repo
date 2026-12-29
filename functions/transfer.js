@@ -126,9 +126,9 @@ module.exports = function createTransfer(deps) {
     }
     await ref.set({ cmd: cmd, cmdAt: now, awaiting911: false }, { merge: true });
     if (sess.imageId && now - (sess.imageAt || 0) < SESSION_TTL_MS) {
-      await process(event, groupId, userId, cmd, sess.imageId, null, null);
+      await process(event, groupId, userId, cmd, sess.imageId, null, null, sess.imageMime);
     } else {
-      await reply(event, "已收到轉檔指令，請傳圖片（機型/數量，5 分鐘內）。");
+      await reply(event, "已收到轉檔指令，請傳圖片或 PDF（機型/數量，5 分鐘內）。");
     }
   }
 
@@ -137,9 +137,12 @@ module.exports = function createTransfer(deps) {
     const snap = await ref.get();
     const sess = snap.exists ? snap.data() : {};
     const now = Date.now();
-    await ref.set({ imageId: event.message.id, imageAt: now }, { merge: true });
+    const isPdf = event.message.type === "file" &&
+      /\.pdf$/i.test(event.message.fileName || "");
+    await ref.set({ imageId: event.message.id, imageAt: now,
+      imageMime: isPdf ? "application/pdf" : "image/jpeg" }, { merge: true });
     if (sess.cmd && now - (sess.cmdAt || 0) < SESSION_TTL_MS) {
-      await process(event, groupId, userId, sess.cmd, event.message.id, null, null);
+      await process(event, groupId, userId, sess.cmd, event.message.id, null, null, isPdf ? "application/pdf" : "image/jpeg");
     }
   }
 
@@ -151,7 +154,7 @@ module.exports = function createTransfer(deps) {
     return Buffer.from(await res.arrayBuffer());
   }
 
-  async function recognizeImage(buf) {
+  async function recognizeImage(buf, mime) {
     const prompt =
       "這是聲寶經銷商文件圖片（轉帳同意書或退貨單據）。請辨識表格中的機型與數量，以及文件上若有 911 開頭的 10 碼單號。" +
       "只輸出 JSON，不要 markdown：{\"items\":[{\"model\":\"機型\",\"qty\":數量}],\"doc911\":\"911開頭單號或空字串\"}。" +
@@ -160,7 +163,7 @@ module.exports = function createTransfer(deps) {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ contents: [{ parts: [
         { text: prompt },
-        { inlineData: { mimeType: "image/jpeg", data: buf.toString("base64") } },
+        { inlineData: { mimeType: mime || "image/jpeg", data: buf.toString("base64") } },
       ] }] }),
     }, 60000);
     if (!res.ok) throw new Error("Gemini " + res.status);
@@ -250,7 +253,7 @@ module.exports = function createTransfer(deps) {
     return row;
   }
 
-  async function process(event, groupId, userId, cmd, imageId, doc911Input, cachedItems) {
+  async function process(event, groupId, userId, cmd, imageId, doc911Input, cachedItems, imageMime) {
     const ref = sessionRef(groupId, userId);
     try {
       const templateKey = cmd.kind === "消退"
@@ -266,7 +269,7 @@ module.exports = function createTransfer(deps) {
       let doc911 = doc911Input || cmd.doc911 || "";
       if (!items) {
         const img = await downloadLineImage(imageId);
-        const rec = await recognizeImage(img);
+        const rec = await recognizeImage(img, imageMime);
         items = rec.items;
         if (!doc911) doc911 = rec.doc911;
       }
