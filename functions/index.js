@@ -1770,7 +1770,7 @@ async function handleEvent(event) {
     if (perms.transfer) await transfer.handleImage(event, groupId, userId);
     return;
   }
-  if (text.indexOf("申請") === 0 || /^911\d{7}$/.test(text)) {
+  if (transfer.isTransferText(text) || /^911\d{7}$/.test(text)) {
     if (perms.transfer) await transfer.handleText(event, groupId, userId, text);
     return;
   }
