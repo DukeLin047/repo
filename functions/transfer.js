@@ -165,17 +165,20 @@ module.exports = function createTransfer(deps) {
       { text: prompt },
       { inlineData: { mimeType: mime || "image/jpeg", data: buf.toString("base64") } },
     ] }] });
-    const fallbackApi = GEMINI_API.replace(/models\/[^:]+:/, "models/gemini-flash-latest:");
+    const apiFor = (m) => GEMINI_API.replace(/models\/[^:]+:/, "models/" + m + ":");
+    const attempts = [GEMINI_API, apiFor("gemini-flash-latest"),
+      apiFor("gemini-2.5-flash"), GEMINI_API, apiFor("gemini-flash-latest")];
     let res = null, lastErr = null;
-    for (const api of [GEMINI_API, fallbackApi]) {
+    for (let i = 0; i < attempts.length; i++) {
       try {
-        res = await fetchWithTimeout(api + "?key=" + GEMINI_API_KEY, {
+        res = await fetchWithTimeout(attempts[i] + "?key=" + GEMINI_API_KEY, {
           method: "POST", headers: { "Content-Type": "application/json" }, body: payload,
-        }, 60000);
+        }, 45000);
         if (res.ok) break;
         lastErr = new Error("Gemini " + res.status);
         if (res.status < 500 && res.status !== 429) break;
       } catch (e) { lastErr = e; res = null; }
+      if (i < attempts.length - 1) await new Promise((r) => setTimeout(r, 3000));
     }
     if (!res || !res.ok) throw lastErr || new Error("Gemini failed");
     const data = await res.json();
