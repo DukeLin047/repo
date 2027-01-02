@@ -86,8 +86,25 @@ function parseTransferCommand(text) {
 }
 
 function isTransferText(text) {
-  return /^(申請|當月消退|跨月消退|當月-甲轉|跨月-甲轉)/.test((text || "").trim());
+  return /^(申請|當月消退|跨月消退|當月-甲轉|跨月-甲轉|機型[：:])/.test((text || "").trim());
 }
+
+// 辨識失敗時改打字：每行「機型：SR-XXXX 數量：2」
+function parseManualItems(text) {
+  const items = [];
+  String(text || "").split(/\n/).forEach((line) => {
+    const m = /機型[：:]\s*([A-Za-z0-9][A-Za-z0-9\-()]*).*?數量[：:]\s*(\d{1,2})/.exec(line);
+    if (m) items.push({ model: m[1].toUpperCase(), qty: parseInt(m[2], 10) });
+  });
+  return items.filter((it) => it.qty >= 1 && it.qty <= 99);
+}
+
+const RECOGNIZE_FAIL_MSG =
+  "😅 這次圖片辨識沒成功，檔案還沒產出。可能是辨識服務忙碌，或圖片不夠清楚。\n" +
+  "下一步二選一：\n" +
+  "1️⃣ 重新傳一次指令＋更清楚的圖片/PDF（機型和數量拍完整、不要反光）\n" +
+  "2️⃣ 改打字給我（5 分鐘內，格式如下，多個機型一行一個）：\n" +
+  "機型：SR-XXXX 數量：2";
 
 module.exports = function createTransfer(deps) {
   const sampoDb = deps.sampoDb;
@@ -107,6 +124,17 @@ module.exports = function createTransfer(deps) {
     if (event.replyToken) await replyMessage(event.replyToken, [textMsg(text)]);
   }
 
+  // 錯誤日誌（後台「最近錯誤」查看）：只記時間/類型/簡短訊息，
+  // 不記經銷商名稱代號、群組或使用者 ID、密鑰。寫入失敗不影響主流程。
+  async function logError(type, message) {
+    try {
+      await sampoDb.collection("errorLogs").add({
+        at: Date.now(), type: type, source: "transfer",
+        message: String(message || "").substring(0, 200),
+      });
+    } catch (e) { console.error("logError failed:", e); }
+  }
+
   async function handleText(event, groupId, userId, text) {
     const ref = sessionRef(groupId, userId);
     const snap = await ref.get();
@@ -116,6 +144,18 @@ module.exports = function createTransfer(deps) {
     if (/^911\d{7}$/.test(text) && sess.awaiting911 && sess.cmd &&
         now - (sess.cmdAt || 0) < SESSION_TTL_MS) {
       await process(event, groupId, userId, sess.cmd, sess.imageId, text, sess.items);
+      return;
+    }
+    // 辨識失敗改打字：先有轉檔指令（5 分鐘內），再傳「機型：… 數量：…」
+    if (/^機型[：:]/.test(text)) {
+      const manual = parseManualItems(text);
+      if (sess.cmd && now - (sess.cmdAt || 0) < SESSION_TTL_MS && manual.length) {
+        await reply(event, "收到打字的機型數量，轉檔處理中…");
+        await process(event, groupId, userId, sess.cmd, sess.imageId, null, manual, sess.imageMime);
+      } else {
+        await reply(event,
+          "請先傳轉檔指令，再打字提供機型數量，格式：\n機型：SR-XXXX 數量：2\n（多個機型一行一個，指令後 5 分鐘內）");
+      }
       return;
     }
     const cmd = parseTransferCommand(text);
@@ -275,25 +315,35 @@ module.exports = function createTransfer(deps) {
         : (cmd.period === "當月" ? "transfer_current" : "transfer_cross");
       const templateBuf = await loadTemplate(templateKey);
       if (!templateBuf) {
-        await pushMessage(groupId, [textMsg( "後台尚未上傳對應範本，請管理員先到 Sampo 後台「轉檔範本」上傳。")]);
+        await logError("template_missing", "範本未上傳：" + templateKey);
+        await pushMessage(groupId, [textMsg( "後台尚未上傳對應範本，請管理員先到 Sampo 後台「轉檔範本」上傳，傳好後再重傳指令＋圖片。")]);
         return;
       }
 
       let items = cachedItems;
       let doc911 = doc911Input || cmd.doc911 || "";
       if (!items) {
-        const img = await downloadLineImage(imageId);
-        const rec = await recognizeImage(img, imageMime);
-        items = rec.items;
-        if (!doc911) doc911 = rec.doc911;
+        try {
+          const img = await downloadLineImage(imageId);
+          const rec = await recognizeImage(img, imageMime);
+          items = rec.items;
+          if (!doc911) doc911 = rec.doc911;
+        } catch (e) {
+          console.error("transfer recognize error:", e);
+          await logError("recognize_failed", e && e.message || e);
+          await pushMessage(groupId, [textMsg(RECOGNIZE_FAIL_MSG)]);
+          return;
+        }
       }
       if (!items || items.length === 0) {
-        await pushMessage(groupId, [textMsg( "圖片辨識不到機型/數量，請確認圖片清晰後重新傳指令+圖片。")]);
+        await logError("recognize_empty", "辨識不到機型/數量");
+        await pushMessage(groupId, [textMsg(RECOGNIZE_FAIL_MSG)]);
         return;
       }
       const totalQty = items.reduce((s, it) => s + it.qty, 0);
       if (totalQty > 100) {
-        await pushMessage(groupId, [textMsg( "辨識數量合計 " + totalQty + " 台，超過上限，請確認圖片後重傳。")]);
+        await logError("qty_over_limit", "數量合計 " + totalQty + " 超過上限");
+        await pushMessage(groupId, [textMsg( "辨識數量合計 " + totalQty + " 台，超過上限 100 台。請確認圖片後重傳，或改打字：\n機型：SR-XXXX 數量：2")]);
         return;
       }
       const need911 = cmd.period === "當月";
@@ -303,6 +353,7 @@ module.exports = function createTransfer(deps) {
         return;
       }
       if (cmd.kind === "消退" && !RETURN_REASONS[cmd.reason]) {
+        await logError("reason_invalid", "退貨原因不在清單內");
         await pushMessage(groupId, [textMsg( "退貨原因「" + (cmd.reason || "未填") + "」不在清單內，請用：" +
           Object.keys(RETURN_REASONS).filter((k) => k.includes("(") || k.length > 2).join("、") +
           "，修正後重傳指令。")]);
@@ -341,6 +392,7 @@ module.exports = function createTransfer(deps) {
       const to = cmd.kind === "消退" ? from : resolveDealer(cmd.toName);
       if (!from || !to) {
         const missing = [!from && cmd.fromName, !to && cmd.toName].filter(Boolean).join("、");
+        await logError("dealer_not_found", "查不到經銷商代號");
         await pushMessage(groupId, [textMsg( "查不到經銷商代號：" + missing + "。請管理員先到 Sampo 後台「經銷商名稱代號對照表」新增，再重傳指令。")]);
         return;
       }
@@ -407,7 +459,10 @@ module.exports = function createTransfer(deps) {
         lines.join("\n"))]);
     } catch (e) {
       console.error("transfer process error:", e);
-      await pushMessage(groupId, [textMsg( "轉檔失敗（" + String(e && e.message || e).substring(0, 120) + "），請確認指令與圖片後重傳。")]);
+      await logError("transfer_failed", e && e.message || e);
+      await pushMessage(groupId, [textMsg(
+        "😅 轉檔這次沒完成，檔案還沒產出。請稍後重新傳一次指令＋圖片；" +
+        "如果連續失敗，請把這則訊息截圖給管理員（後台「最近錯誤」會有紀錄）。")]);
     }
   }
 
